@@ -6,6 +6,18 @@ requires-python = ">=3.11"
 dependencies = [
     "fastapi>=0.165.2",
     "numpy>=2.4.6",
+    "piano-transcription-inference>=0.0.6",
+    "python-multipart>=0.0.34",
+    "requests>=2.34.2",
     "torch>=2.15.0",
     "uvicorn[standard]>=0.55.0",
+    "yt-dlp>=2026.12.6",
 ]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
