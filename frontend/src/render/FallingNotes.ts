@@ -1,4 +1,5 @@
 import { buildKeyboardGeometry, isWhiteKey, KEYBOARD_RANGE, type KeyboardGeometry } from './keyboard'
+import { roundRect } from './canvasUtils'
 import { pitchName } from './noteNames'
 import type { Note } from '../player/types'
 import type { ScoreResult } from '../player/scoring'
@@ -8,26 +9,27 @@ const SECONDS_VISIBLE = 3.0
 const MIN_NOTE_HEIGHT = 4
 
 const COLORS = {
-  background: '#0a0908',
-  fallAreaGradientTop: '#0a0908',
-  fallAreaGradientBottom: '#141210',
-  beatLine: 'rgba(255, 255, 255, 0.06)',
-  barLine: 'rgba(212, 175, 55, 0.18)',
-  whiteKey: '#f3efe6',
-  whiteKeyActive: '#d4af37',
-  blackKey: '#15130f',
-  blackKeyActive: '#d4af37',
-  keyBorder: 'rgba(0, 0, 0, 0.4)',
-  noteL: '#f3efe6',
-  noteR: '#d4af37',
-  noteActiveGlow: 'rgba(212, 175, 55, 0.85)',
-  noteLabel: 'rgba(10, 9, 8, 0.8)',
-  noteHit: '#4f9d6e',
-  noteEarly: '#4f8fd6',
-  noteLate: '#c97a3b',
-  noteMissed: 'rgba(243, 239, 230, 0.18)',
-  playedRing: '#4fb8e0',
-  waitingRing: '#d4af37',
+  background: '#fafbfe',
+  fallAreaGradientTop: '#fafbfe',
+  fallAreaGradientBottom: '#fafbfe',
+  beatLine: 'rgba(169, 127, 240, 0.1)',
+  barLine: 'rgba(169, 127, 240, 0.28)',
+  whiteKey: '#ffffff',
+  whiteKeyActive: '#ffe347',
+  blackKey: '#2b2140',
+  blackKeyActive: '#ffe347',
+  keyBorder: 'rgba(169, 127, 240, 0.35)',
+  noteL: '#3ec6f0',
+  noteR: '#ff4fb8',
+  noteActiveGlow: 'rgba(255, 227, 71, 0.95)',
+  noteLabel: 'rgba(43, 33, 64, 0.85)',
+  noteHit: '#4fe0a8',
+  noteEarly: '#a97ff0',
+  noteLate: '#ff9f4f',
+  noteMissed: 'rgba(144, 136, 176, 0.3)',
+  playedRing: '#ffe347',
+  waitingRing: '#ff4fb8',
+  keyboardBase: '#f1e8fb',
 }
 
 const SCORE_COLORS: Record<ScoreResult, string> = {
@@ -103,7 +105,10 @@ export class FallingNotesRenderer {
     const pxPerSec = fallHeight / secondsVisible
 
     ctx.clearRect(0, 0, w, h)
-    ctx.fillStyle = COLORS.background
+    const bgGradient = ctx.createLinearGradient(0, 0, 0, h)
+    bgGradient.addColorStop(0, COLORS.fallAreaGradientTop)
+    bgGradient.addColorStop(1, COLORS.fallAreaGradientBottom)
+    ctx.fillStyle = bgGradient
     ctx.fillRect(0, 0, w, h)
 
     const activePitches = new Set<number>()
@@ -164,7 +169,7 @@ export class FallingNotesRenderer {
 
       if (rectW >= MIN_WIDTH_FOR_LABEL && rectH >= MIN_HEIGHT_FOR_LABEL) {
         ctx.fillStyle = COLORS.noteLabel
-        ctx.font = `600 ${Math.max(7, Math.min(11, rectW * 0.6)).toFixed(1)}px Inter, system-ui, sans-serif`
+        ctx.font = `700 ${Math.max(7, Math.min(11, rectW * 0.6)).toFixed(1)}px 'Space Grotesk', system-ui, sans-serif`
         ctx.textAlign = 'center'
         ctx.textBaseline = 'middle'
         ctx.fillText(pitchName(note.pitch), rectX + rectW / 2, rectY + rectH / 2)
@@ -184,7 +189,7 @@ export class FallingNotesRenderer {
     const { ctx, geometry } = this
     const w = this.cssWidth
 
-    ctx.fillStyle = '#000'
+    ctx.fillStyle = COLORS.keyboardBase
     ctx.fillRect(0, top, w, keyboardHeight)
 
     const ringWidth = Math.max(2, geometry.whiteKeyWidth * 0.1)
@@ -226,15 +231,4 @@ export class FallingNotesRenderer {
       drawRings(p, x, geometry.blackKeyWidth, blackHeight)
     }
   }
-}
-
-function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) {
-  const radius = Math.min(r, w / 2, h / 2)
-  ctx.beginPath()
-  ctx.moveTo(x + radius, y)
-  ctx.arcTo(x + w, y, x + w, y + h, radius)
-  ctx.arcTo(x + w, y + h, x, y + h, radius)
-  ctx.arcTo(x, y + h, x, y, radius)
-  ctx.arcTo(x, y, x + w, y, radius)
-  ctx.closePath()
 }

@@ -3,9 +3,12 @@
   import { PianoSampler } from './audio/piano'
   import { LiveInputPlayer } from './input/liveInputPlayer'
   import { MidiInput, type MidiDeviceInfo, type MidiNoteEvent } from './input/midi'
+  import { saveSongNotes } from './library/api'
   import Library from './library/Library.svelte'
   import type { LoadedSong } from './library/loadedSong'
   import { parseMidiFile } from './library/midiFile'
+  import Spinner from './library/Spinner.svelte'
+  import PianoRoll from './render/PianoRoll.svelte'
   import { Scheduler } from './player/scheduler'
   import { resolvableNotes, scoreNotes, type ScoreResult } from './player/scoring'
   import { Transport } from './player/transport'
@@ -26,13 +29,18 @@
   let renderer: FallingNotesRenderer | null = null
 
   let songName = $state<string | null>(null)
-  let songId: string | null = null
-  let sourceNotes: Note[] = []
+  let songId = $state<string | null>(null)
+  let sourceNotes = $state<Note[]>([])
   let durationSec = $state(0)
   let beats = $state<number[]>([])
   let downbeats = $state<number[]>([])
   let songKey = $state<string | null>(null)
   let tempoBpm = $state<number | null>(null)
+
+  let view = $state<'falling' | 'roll'>('falling')
+  let notesDirty = $state(false)
+  let saving = $state(false)
+  let saveError = $state<string | null>(null)
 
   let ctx: AudioContext | null = null
   let piano: PianoSampler | null = null
@@ -111,10 +119,35 @@
     position = 0
     loopA = null
     loopB = null
+    notesDirty = false
+    saveError = null
     transport?.setDuration(durationSec)
     transport?.seek(0)
     if (scheduler) pushNotesToScheduler()
     resetPracticeState()
+  }
+
+  function onRollEdit(updated: Note[]) {
+    sourceNotes = updated
+    notesDirty = true
+    durationSec = updated.reduce((max, n) => Math.max(max, n.end), durationSec)
+    transport?.setDuration(durationSec)
+    pushNotesToScheduler()
+    resetPracticeState()
+  }
+
+  async function saveEdits() {
+    if (!songId) return
+    saving = true
+    saveError = null
+    try {
+      await saveSongNotes(songId, sourceNotes)
+      notesDirty = false
+    } catch (e) {
+      saveError = e instanceof Error ? e.message : String(e)
+    } finally {
+      saving = false
+    }
   }
 
   async function loadFile(file: File) {
@@ -348,6 +381,7 @@
       {#if midiStatus === 'idle'}
         <button class="file-button small" onclick={connectMidi}>Connect MIDI keyboard</button>
       {:else if midiStatus === 'connecting'}
+        <Spinner size={14} />
         <span class="dim">Connecting…</span>
       {:else if midiStatus === 'unsupported'}
         <span class="error">Web MIDI isn't supported in this browser</span>
@@ -369,7 +403,11 @@
   </header>
 
   <div class="canvas-wrap" bind:this={containerEl}>
-    <canvas bind:this={canvasEl}></canvas>
+    <canvas bind:this={canvasEl} style:display={view === 'falling' ? 'block' : 'none'}></canvas>
+
+    {#if view === 'roll' && songName}
+      <PianoRoll notes={sourceNotes} {durationSec} {position} {beats} {downbeats} {playing} onNotesChange={onRollEdit} />
+    {/if}
 
     {#if !songName}
       <div
@@ -406,7 +444,7 @@
   {#if songName}
   <div class="transport">
     <button class="play-btn" onclick={togglePlay} disabled={loading}>
-      {#if loading}…{:else if playing}⏸{:else}▶{/if}
+      {#if loading}<Spinner size={16} />{:else if playing}⏸{:else}▶{/if}
     </button>
 
     <span class="time">{fmtTime(position)} / {fmtTime(durationSec)}</span>
@@ -467,6 +505,18 @@
       {/if}
     </div>
 
+    <div class="control view-toggle">
+      <button class:active={view === 'falling'} onclick={() => (view = 'falling')}>Falling notes</button>
+      <button class:active={view === 'roll'} onclick={() => (view = 'roll')}>Piano roll</button>
+    </div>
+
+    {#if songId}
+      <button class="save-btn" onclick={saveEdits} disabled={!notesDirty || saving}>
+        {#if saving}<Spinner size={14} />{:else if notesDirty}Save changes{:else}Saved{/if}
+      </button>
+      {#if saveError}<span class="error">{saveError}</span>{/if}
+    {/if}
+
     <label class="file-button small">
       New file
       <input type="file" accept=".mid,.midi" onchange={onFileInput} hidden />
@@ -490,11 +540,11 @@
   }
   h1 {
     font-family: var(--font-display);
-    font-weight: 600;
+    font-weight: 400;
     font-size: 1.6rem;
     margin: 0;
-    color: var(--ink);
-    letter-spacing: 0.02em;
+    color: var(--pink);
+    letter-spacing: 0.03em;
   }
   .song-name {
     color: var(--ink-dim);
@@ -521,7 +571,7 @@
     flex: 1;
     min-height: 0;
     margin: 0 1.5rem;
-    border-radius: 12px;
+    border-radius: 22px;
     overflow: hidden;
     border: 1px solid var(--border);
     position: relative;
@@ -539,12 +589,11 @@
     justify-content: center;
     gap: 0.5rem;
     color: var(--ink-dim);
-    background: rgba(10, 9, 8, 0.82);
-    backdrop-filter: blur(2px);
+    background: rgba(255, 255, 255, 0.88);
     transition: background 0.15s;
   }
   .dropzone-overlay.dragover {
-    background: rgba(212, 175, 55, 0.08);
+    background: var(--pink-soft);
   }
   .dropzone-overlay p {
     margin: 0;
@@ -562,9 +611,9 @@
     top: 0.75rem;
     left: 50%;
     transform: translateX(-50%);
-    background: rgba(10, 9, 8, 0.85);
-    border: 1px solid var(--gold-dim);
-    color: var(--gold);
+    background: rgba(255, 255, 255, 0.92);
+    border: 1px solid var(--pink-dim);
+    color: var(--pink);
     padding: 0.4rem 1rem;
     border-radius: 999px;
     font-size: 0.8rem;
@@ -572,18 +621,20 @@
 
   .file-button {
     margin-top: 0.5rem;
-    padding: 0.55rem 1.2rem;
-    border: 1px solid var(--gold-dim);
-    border-radius: 999px;
-    color: var(--gold);
+    padding: 0.5rem 1.1rem;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: #ffffff;
+    color: var(--ink);
     cursor: pointer;
     font-size: 0.85rem;
     font-weight: 500;
     transition: background 0.15s, color 0.15s;
   }
   .file-button:hover {
-    background: var(--gold);
-    color: #0a0908;
+    background: var(--pink);
+    border-color: var(--pink);
+    color: #ffffff;
   }
   .file-button.small {
     margin: 0;
@@ -605,16 +656,19 @@
     width: 2.6rem;
     height: 2.6rem;
     border-radius: 50%;
-    border: 1px solid var(--gold-dim);
+    border: 1px solid var(--pink-dim);
     background: var(--bg-raised);
-    color: var(--gold);
+    color: var(--pink);
     font-size: 1rem;
     cursor: pointer;
     flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
   }
   .play-btn:hover {
-    background: var(--gold);
-    color: #0a0908;
+    background: var(--pink);
+    color: #ffffff;
   }
   .play-btn:disabled {
     opacity: 0.5;
@@ -645,13 +699,38 @@
     background: var(--bg-raised);
     border: 1px solid var(--border);
     color: var(--ink);
-    border-radius: 6px;
+    border-radius: 10px;
     padding: 0.3rem 0.6rem;
     cursor: pointer;
     font-size: 0.8rem;
   }
   .control button:hover {
-    border-color: var(--gold);
+    border-color: var(--pink);
+  }
+  .view-toggle button.active {
+    background: var(--pink);
+    color: #ffffff;
+    border-color: var(--pink);
+  }
+  .save-btn {
+    background: var(--bg-raised);
+    border: 1px solid var(--pink-dim);
+    color: var(--pink);
+    border-radius: 999px;
+    padding: 0.35rem 0.9rem;
+    cursor: pointer;
+    font-size: 0.8rem;
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+  }
+  .save-btn:hover:not(:disabled) {
+    background: var(--pink);
+    color: #ffffff;
+  }
+  .save-btn:disabled {
+    opacity: 0.6;
+    cursor: default;
   }
   .control .value {
     min-width: 2.5rem;
@@ -663,15 +742,15 @@
     background: var(--bg-raised);
     border: 1px solid var(--border);
     color: var(--ink);
-    border-radius: 6px;
+    border-radius: 10px;
     padding: 0.3rem 0.5rem;
     font-size: 0.8rem;
   }
 
   input[type='range'] {
-    accent-color: var(--gold);
+    accent-color: var(--pink);
   }
   input[type='checkbox'] {
-    accent-color: var(--gold);
+    accent-color: var(--pink);
   }
 </style>

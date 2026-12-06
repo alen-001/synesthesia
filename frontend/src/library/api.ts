@@ -61,6 +61,18 @@ export async function deleteSong(songId: string): Promise<void> {
   if (!res.ok) throw new Error(`Delete failed (${res.status})`)
 }
 
+/** Persists edited notes (from the piano roll) back to a backend-imported song. */
+export async function saveSongNotes(songId: string, notes: Note[]): Promise<void> {
+  const res = await fetch(`/api/songs/${songId}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      notes: notes.map((n) => ({ pitch: n.pitch, start: n.start, end: n.end, velocity: n.velocity, hand: n.hand })),
+    }),
+  })
+  if (!res.ok) throw new Error(`Save failed (${res.status})`)
+}
+
 /** Maps the backend's notes.json shape onto the frontend's Note type,
  * assigning a stable id (the backend doesn't have one) and defaulting a
  * null hand to 'R' - the pipeline always runs hand-split before saving,

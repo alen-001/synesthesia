@@ -119,8 +119,17 @@ def get_song_midi(song_id: str):
     return FileResponse(path, filename=f"{song_id}.mid")
 
 
+class NoteEdit(BaseModel):
+    pitch: int
+    start: float
+    end: float
+    velocity: int
+    hand: Optional[str] = None
+
+
 class PatchSongRequest(BaseModel):
     title: Optional[str] = None
+    notes: Optional[list[NoteEdit]] = None
 
 
 @app.patch("/api/songs/{song_id}")
@@ -130,7 +139,18 @@ def patch_song(song_id: str, req: PatchSongRequest):
         raise HTTPException(404, "Unknown song")
     if req.title is not None:
         meta["title"] = req.title
-    library.write_meta(song_id, meta)
+        library.write_meta(song_id, meta)
+
+    if req.notes is not None:
+        notes_doc = library.read_notes(song_id)
+        if not notes_doc:
+            raise HTTPException(404, "No notes.json for this song")
+        notes_doc["notes"] = [n.model_dump() for n in req.notes]
+        notes_doc["durationSec"] = max((n.end for n in req.notes), default=notes_doc["durationSec"])
+        library.write_notes(song_id, notes_doc)
+        meta["durationSec"] = notes_doc["durationSec"]
+        library.write_meta(song_id, meta)
+
     return meta
 
 

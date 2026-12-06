@@ -1,16 +1,23 @@
 :root {
-  --bg: #0a0908;
-  --bg-raised: #141210;
-  --bg-inset: #000000;
-  --ink: #f3efe6;
-  --ink-dim: #a39e92;
-  --gold: #d4af37;
-  --gold-dim: #8a6f2a;
-  --border: rgba(212, 175, 55, 0.18);
-  --font-display: 'Fraunces', Georgia, serif;
-  --font-body: 'Inter', system-ui, sans-serif;
+  --bg-start: #ddf2fb;
+  --bg-end: #f6d9f6;
+  --bg-raised: #ffffff;
+  --bg-inset: #eef7fc;
+  --ink: #2b2140;
+  --ink-dim: #9088b0;
+  --pink: #ff4fb8;
+  --pink-dim: #ffb3e6;
+  --pink-soft: #ffe3f6;
+  --blue: #3ec6f0;
+  --blue-dim: #b3e7f7;
+  --blue-soft: #e3f7fd;
+  --lavender: #a97ff0;
+  --border: #d9cdf2;
+  --font-display: 'VT323', monospace;
+  --font-body: 'Space Grotesk', system-ui, sans-serif;
+  --font-digital: 'VT323', monospace;
 
-  color-scheme: dark;
+  color-scheme: light;
 }
 
 * {
@@ -21,11 +28,21 @@ html,
 body {
   margin: 0;
   padding: 0;
-  background: var(--bg);
+  background-color: #fafbfe;
+  background-image:
+    linear-gradient(rgba(169, 127, 240, 0.08) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(169, 127, 240, 0.08) 1px, transparent 1px);
+  background-size: 32px 32px;
+  background-attachment: fixed;
   color: var(--ink);
   font-family: var(--font-body);
 }
 
 #app {
   min-height: 100vh;
+}
+
+::selection {
+  background: var(--pink-dim);
+  color: var(--ink);
 }

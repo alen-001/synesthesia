@@ -12,6 +12,7 @@
   } from './api'
   import type { JobEvent, SearchResult, SongMeta } from './types'
   import type { LoadedSong } from './loadedSong'
+  import Spinner from './Spinner.svelte'
 
   let { onSongLoaded }: { onSongLoaded: (song: LoadedSong) => void } = $props()
 
@@ -30,6 +31,7 @@
 
   let songs = $state<SongMeta[]>([])
   let loadingSongs = $state(false)
+  let loadingSongId = $state<string | null>(null)
 
   async function refreshSongs() {
     loadingSongs = true
@@ -133,17 +135,22 @@
   }
 
   async function loadSong(songId: string) {
-    const doc = await getSong(songId)
-    onSongLoaded({
-      songId: doc.songId,
-      title: doc.meta.title,
-      notes: notesDocToPlayerNotes(doc),
-      durationSec: doc.durationSec,
-      beats: doc.beats,
-      downbeats: doc.downbeats,
-      key: doc.key,
-      tempoBpm: doc.tempoBpm,
-    })
+    loadingSongId = songId
+    try {
+      const doc = await getSong(songId)
+      onSongLoaded({
+        songId: doc.songId,
+        title: doc.meta.title,
+        notes: notesDocToPlayerNotes(doc),
+        durationSec: doc.durationSec,
+        beats: doc.beats,
+        downbeats: doc.downbeats,
+        key: doc.key,
+        tempoBpm: doc.tempoBpm,
+      })
+    } finally {
+      loadingSongId = null
+    }
   }
 
   async function removeSong(meta: SongMeta, e: Event) {
@@ -183,14 +190,14 @@
       {#if jobError}
         <span class="error">{jobError}</span>
       {:else}
-        <span>{stageLabel(jobStage)}…</span>
+        <span class="loading-line"><Spinner size={14} /> {stageLabel(jobStage)}…</span>
         <div class="progress-bar"><div class="progress-fill" style="width: {Math.round(jobPercent * 100)}%"></div></div>
       {/if}
     </div>
   {/if}
 
   {#if searching}
-    <p class="dim">Searching…</p>
+    <p class="dim loading-line"><Spinner size={14} /> Searching…</p>
   {:else if searchError}
     <p class="error">{searchError}</p>
   {:else if searchResults}
@@ -208,10 +215,12 @@
     </ul>
   {/if}
 
-  {#if songs.length > 0}
+  {#if loadingSongs}
+    <p class="dim loading-line"><Spinner size={14} /> Loading library…</p>
+  {:else if songs.length > 0}
     <div class="songs-grid">
       {#each songs as s (s.songId)}
-        <button class="song-card" onclick={() => loadSong(s.songId)}>
+        <button class="song-card" onclick={() => loadSong(s.songId)} disabled={loadingSongId != null}>
           {#if s.thumbnail}<img src={s.thumbnail} alt="" />{/if}
           <div class="song-title">{s.title}</div>
           <div class="dim">{fmtDuration(s.durationSec)}</div>
@@ -223,10 +232,13 @@
             tabindex="0"
             aria-label="Remove song"
           >✕</span>
+          {#if loadingSongId === s.songId}
+            <div class="card-loading"><Spinner size={22} /></div>
+          {/if}
         </button>
       {/each}
     </div>
-  {:else if !loadingSongs}
+  {:else}
     <p class="dim empty">No songs imported yet.</p>
   {/if}
 </div>
@@ -254,14 +266,14 @@
     background: var(--bg-raised);
     border: 1px solid var(--border);
     color: var(--ink);
-    border-radius: 8px;
+    border-radius: 14px;
     padding: 0.6rem 0.8rem;
     font-size: 0.9rem;
   }
   .import-row button[type='submit'] {
-    background: var(--gold);
-    color: #0a0908;
-    border: none;
+    background: var(--pink);
+    color: #ffffff;
+    border: 1px solid var(--pink);
     border-radius: 8px;
     padding: 0.6rem 1.2rem;
     font-weight: 600;
@@ -281,17 +293,19 @@
   }
 
   .file-button {
-    padding: 0.55rem 1rem;
-    border: 1px solid var(--gold-dim);
+    padding: 0.5rem 1rem;
+    border: 1px solid var(--border);
     border-radius: 8px;
-    color: var(--gold);
+    background: #ffffff;
+    color: var(--ink);
     cursor: pointer;
     font-size: 0.82rem;
     white-space: nowrap;
   }
   .file-button:hover {
-    background: var(--gold);
-    color: #0a0908;
+    background: var(--pink);
+    border-color: var(--pink);
+    color: #ffffff;
   }
 
   .job-status {
@@ -309,13 +323,18 @@
   }
   .progress-fill {
     height: 100%;
-    background: var(--gold);
+    background: var(--pink);
     transition: width 0.2s;
   }
 
   .dim {
     color: var(--ink-dim);
     font-size: 0.82rem;
+  }
+  .loading-line {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
   }
   .error {
     color: #e5484d;
@@ -336,14 +355,14 @@
     gap: 0.7rem;
     background: var(--bg-raised);
     border: 1px solid var(--border);
-    border-radius: 8px;
+    border-radius: 16px;
     padding: 0.5rem;
   }
   .results img {
     width: 64px;
     height: 36px;
     object-fit: cover;
-    border-radius: 4px;
+    border-radius: 10px;
     flex-shrink: 0;
   }
   .result-info {
@@ -358,18 +377,18 @@
     white-space: nowrap;
   }
   .results button {
-    background: var(--bg-raised);
-    border: 1px solid var(--gold-dim);
-    color: var(--gold);
-    border-radius: 6px;
+    background: #ffffff;
+    border: 1px solid var(--border);
+    color: var(--ink);
+    border-radius: 8px;
     padding: 0.35rem 0.8rem;
     cursor: pointer;
     font-size: 0.8rem;
     flex-shrink: 0;
   }
   .results button:hover {
-    background: var(--gold);
-    color: #0a0908;
+    background: var(--pink);
+    color: #ffffff;
   }
 
   .songs-grid {
@@ -381,7 +400,7 @@
     position: relative;
     background: var(--bg-raised);
     border: 1px solid var(--border);
-    border-radius: 10px;
+    border-radius: 18px;
     padding: 0.6rem;
     text-align: left;
     cursor: pointer;
@@ -392,13 +411,26 @@
     gap: 0.3rem;
   }
   .song-card:hover {
-    border-color: var(--gold);
+    border-color: var(--pink);
+  }
+  .song-card:disabled {
+    cursor: not-allowed;
+    opacity: 0.7;
+  }
+  .card-loading {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(255, 255, 255, 0.6);
+    border-radius: 18px;
   }
   .song-card img {
     width: 100%;
     aspect-ratio: 16 / 9;
     object-fit: cover;
-    border-radius: 6px;
+    border-radius: 12px;
   }
   .song-title {
     font-size: 0.85rem;
@@ -413,7 +445,7 @@
     position: absolute;
     top: 0.4rem;
     right: 0.4rem;
-    background: rgba(10, 9, 8, 0.75);
+    background: rgba(255, 255, 255, 0.85);
     color: var(--ink-dim);
     border-radius: 50%;
     width: 1.4rem;
