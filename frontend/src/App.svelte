@@ -1,11 +1,22 @@
 <script lang="ts">
   import { onMount } from 'svelte'
   import { PianoSampler } from './audio/piano'
+  import { LiveInputPlayer } from './input/liveInputPlayer'
+  import { MidiInput, type MidiDeviceInfo, type MidiNoteEvent } from './input/midi'
   import { parseMidiFile } from './library/midiFile'
   import { Scheduler } from './player/scheduler'
+  import { resolvableNotes, scoreNotes, type ScoreResult } from './player/scoring'
   import { Transport } from './player/transport'
-  import { audibleNotes, transposeNotes, type HandMutes } from './player/transforms'
+  import {
+    notesForComputer,
+    notesForPlayer,
+    transposeNotes,
+    type HandMode,
+    type HandModes,
+  } from './player/transforms'
   import type { Note, NoteDoc } from './player/types'
+  import { pitchName } from './render/noteNames'
+  import { checkpointSatisfied, computeCheckpoints, findNextCheckpointIndex, type Checkpoint } from './player/waitGate'
   import { FallingNotesRenderer } from './render/FallingNotes'
 
   let canvasEl: HTMLCanvasElement = $state()!
@@ -28,9 +39,27 @@
   let seeking = false
   let tempoPercent = $state(100) // 25-200
   let transposeSemitones = $state(0) // -12..+12
-  let mutes = $state<HandMutes>({ L: false, R: false })
+  let handModes = $state<HandModes>({ L: 'play', R: 'play' })
   let loopA = $state<number | null>(null)
   let loopB = $state<number | null>(null)
+
+  // --- MIDI input ---
+  let midiInput: MidiInput | null = null
+  let liveInput: LiveInputPlayer | null = null
+  let midiStatus = $state<'idle' | 'connecting' | 'connected' | 'unsupported' | 'error'>('idle')
+  let midiError = $state<string | null>(null)
+  let midiDevices = $state<MidiDeviceInfo[]>([])
+  let selectedDeviceId = $state<string | null>(null)
+  let latencyMs = $state<number | null>(null)
+  let calibrationMs = $state(0) // subtracted from played-note times before scoring
+
+  // --- wait mode / scoring ---
+  let waitModeOn = $state(false)
+  let checkpoints: Checkpoint[] = []
+  let nextCheckpointIndex = -1
+  let waitingPitches = $state<Set<number> | null>(null)
+  let playedEvents: { pitch: number; time: number }[] = []
+  let scoreByNoteId = new Map<number, ScoreResult>()
 
   function displayNotes(): Note[] {
     return transposeSemitones === 0 ? sourceNotes : transposeNotes(sourceNotes, transposeSemitones)
@@ -38,8 +67,17 @@
 
   function pushNotesToScheduler() {
     if (!scheduler) return
-    scheduler.setNotes(audibleNotes(displayNotes(), mutes))
+    scheduler.setNotes(notesForComputer(displayNotes(), handModes))
     scheduler.resetCursor()
+  }
+
+  /** Clears practice progress and recomputes wait-mode checkpoints. Call whenever the expected notes or position change out from under the player (new file, hand-mode change, transpose, seek). */
+  function resetPracticeState() {
+    playedEvents = []
+    scoreByNoteId = new Map()
+    waitingPitches = null
+    checkpoints = computeCheckpoints(notesForPlayer(displayNotes(), handModes))
+    nextCheckpointIndex = checkpoints.length ? findNextCheckpointIndex(checkpoints, transport?.position ?? 0) : -1
   }
 
   async function ensureAudio() {
@@ -66,9 +104,8 @@
       loopB = null
       transport?.setDuration(durationSec)
       transport?.seek(0)
-      if (scheduler) {
-        pushNotesToScheduler()
-      }
+      if (scheduler) pushNotesToScheduler()
+      resetPracticeState()
     } catch (e) {
       loadError = e instanceof Error ? e.message : String(e)
     }
@@ -110,6 +147,7 @@
     position = value
     transport?.seek(value)
     scheduler?.resetCursor()
+    resetPracticeState()
   }
   function onSeekCommit() {
     seeking = false
@@ -123,11 +161,25 @@
   function stepTranspose(delta: number) {
     transposeSemitones = Math.max(-12, Math.min(12, transposeSemitones + delta))
     pushNotesToScheduler()
+    resetPracticeState()
   }
 
-  function toggleMute(hand: 'L' | 'R') {
-    mutes = { ...mutes, [hand]: !mutes[hand] }
+  const HAND_MODE_ORDER: HandMode[] = ['play', 'mute', 'you']
+  const HAND_MODE_LABEL: Record<HandMode, string> = { play: 'Play', mute: 'Mute', you: 'You play' }
+  function cycleHandMode(hand: 'L' | 'R') {
+    const next = HAND_MODE_ORDER[(HAND_MODE_ORDER.indexOf(handModes[hand]) + 1) % HAND_MODE_ORDER.length]
+    handModes = { ...handModes, [hand]: next }
     pushNotesToScheduler()
+    resetPracticeState()
+  }
+
+  function onWaitModeToggle(e: Event) {
+    waitModeOn = (e.target as HTMLInputElement).checked
+    resetPracticeState()
+  }
+
+  function onCalibrationInput(e: Event) {
+    calibrationMs = Number((e.target as HTMLInputElement).value)
   }
 
   function setLoopA() {
@@ -152,19 +204,63 @@
     return `${m}:${s.toString().padStart(2, '0')}`
   }
 
-  onMount(() => {
-    return () => scheduler?.stop()
-  })
+  // --- MIDI connect + live play/score/wait-gate wiring ---
 
-  // Canvas only exists once a song is loaded (see {:else} below), so set up
-  // the renderer and its render loop once `canvasEl`/`containerEl` appear.
-  $effect(() => {
-    if (!canvasEl || !containerEl) return
-    renderer = new FallingNotesRenderer(canvasEl)
-    const resize = () => {
-      if (!containerEl || !renderer) return
-      renderer.resize(containerEl.clientWidth, containerEl.clientHeight)
+  async function connectMidi() {
+    await ensureAudio()
+    if (!piano || !ctx) return
+    if (!navigator.requestMIDIAccess) {
+      midiStatus = 'unsupported'
+      return
     }
+    midiStatus = 'connecting'
+    try {
+      liveInput = new LiveInputPlayer(piano)
+      midiInput = new MidiInput(ctx)
+      midiInput.onDevicesChanged((devices) => {
+        midiDevices = devices
+        if ((!selectedDeviceId || !devices.find((d) => d.id === selectedDeviceId)) && devices[0]) {
+          selectedDeviceId = devices[0].id
+        }
+      })
+      midiInput.onNote((e) => handleMidiNote(e))
+      midiInput.onSustain((on) => liveInput?.handleSustain(on))
+      await midiInput.init()
+      midiStatus = 'connected'
+    } catch (e) {
+      midiStatus = 'error'
+      midiError = e instanceof Error ? e.message : String(e)
+    }
+  }
+
+  function selectMidiDevice(id: string) {
+    selectedDeviceId = id
+    midiInput?.selectDevice(id)
+  }
+
+  function handleMidiNote(e: MidiNoteEvent) {
+    liveInput?.handleNote(e)
+    if (e.type === 'on' && transport && (handModes.L === 'you' || handModes.R === 'you')) {
+      playedEvents.push({ pitch: e.pitch, time: transport.position - calibrationMs / 1000 })
+    }
+    if (e.type === 'on') checkWaitGate()
+  }
+
+  function checkWaitGate() {
+    if (!waitModeOn || !transport || !liveInput) return
+    if (nextCheckpointIndex < 0 || nextCheckpointIndex >= checkpoints.length) return
+    const checkpoint = checkpoints[nextCheckpointIndex]
+    if (waitingPitches && checkpointSatisfied(checkpoint, liveInput.heldPitches)) {
+      nextCheckpointIndex++
+      waitingPitches = null
+      transport.play()
+      playing = true
+    }
+  }
+
+  onMount(() => {
+    renderer = new FallingNotesRenderer(canvasEl)
+    const resize = () => renderer?.resize(containerEl.clientWidth, containerEl.clientHeight)
     resize()
     const ro = new ResizeObserver(resize)
     ro.observe(containerEl)
@@ -172,7 +268,37 @@
     let raf: number
     const frame = () => {
       if (transport && !seeking) position = transport.position
-      renderer?.draw(displayNotes(), [], [], { playingHead: position })
+
+      if (waitModeOn && transport?.playing && nextCheckpointIndex >= 0 && nextCheckpointIndex < checkpoints.length) {
+        const checkpoint = checkpoints[nextCheckpointIndex]
+        if (position >= checkpoint.time - 1e-6) {
+          if (liveInput && checkpointSatisfied(checkpoint, liveInput.heldPitches)) {
+            nextCheckpointIndex++
+            waitingPitches = null
+          } else {
+            transport.pause()
+            playing = false
+            waitingPitches = new Set(checkpoint.pitches.filter((p) => !liveInput?.heldPitches.has(p)))
+          }
+        }
+      }
+
+      if (transport) {
+        const playerNotes = notesForPlayer(displayNotes(), handModes)
+        const resolvable = resolvableNotes(playerNotes, position)
+        if (resolvable.length > 0) {
+          scoreByNoteId = new Map(scoreNotes(resolvable, playedEvents).map((s) => [s.note.id, s.result]))
+        }
+      }
+
+      if (liveInput) latencyMs = liveInput.latencyMs
+
+      renderer?.draw(displayNotes(), [], [], {
+        playingHead: position,
+        playedPitches: liveInput?.heldPitches,
+        scoreByNoteId,
+        waitingPitches,
+      })
       raf = requestAnimationFrame(frame)
     }
     raf = requestAnimationFrame(frame)
@@ -180,6 +306,8 @@
     return () => {
       cancelAnimationFrame(raf)
       ro.disconnect()
+      scheduler?.stop()
+      liveInput?.stopAll()
     }
   })
 </script>
@@ -187,89 +315,128 @@
 <main>
   <header>
     <h1>Piano</h1>
-    {#if songName}
-      <span class="song-name">{songName}</span>
-    {/if}
+    {#if songName}<span class="song-name">{songName}</span>{/if}
+
+    <div class="midi-connect">
+      {#if midiStatus === 'idle'}
+        <button class="file-button small" onclick={connectMidi}>Connect MIDI keyboard</button>
+      {:else if midiStatus === 'connecting'}
+        <span class="dim">Connecting…</span>
+      {:else if midiStatus === 'unsupported'}
+        <span class="error">Web MIDI isn't supported in this browser</span>
+      {:else if midiStatus === 'error'}
+        <span class="error">MIDI error: {midiError}</span>
+      {:else}
+        {#if midiDevices.length === 0}
+          <span class="dim">No MIDI device found</span>
+        {:else}
+          <select onchange={(e) => selectMidiDevice((e.target as HTMLSelectElement).value)}>
+            {#each midiDevices as d (d.id)}
+              <option value={d.id} selected={d.id === selectedDeviceId}>{d.name}</option>
+            {/each}
+          </select>
+        {/if}
+        {#if latencyMs != null}<span class="dim latency">{latencyMs.toFixed(0)}ms</span>{/if}
+      {/if}
+    </div>
   </header>
 
-  {#if !songName}
-    <div
-      class="dropzone"
-      role="region"
-      aria-label="Drop a MIDI file to import"
-      class:dragover={dragOver}
-      ondragover={(e) => {
-        e.preventDefault()
-        dragOver = true
-      }}
-      ondragleave={() => (dragOver = false)}
-      ondrop={onDrop}
-    >
-      <p>Drop a .mid file here</p>
-      <p class="or">or</p>
-      <label class="file-button">
-        Choose file
-        <input type="file" accept=".mid,.midi" onchange={onFileInput} hidden />
-      </label>
-      {#if loadError}<p class="error">{loadError}</p>{/if}
-    </div>
-  {:else}
-    <div class="canvas-wrap" bind:this={containerEl}>
-      <canvas bind:this={canvasEl}></canvas>
-    </div>
+  <div class="canvas-wrap" bind:this={containerEl}>
+    <canvas bind:this={canvasEl}></canvas>
 
-    <div class="transport">
-      <button class="play-btn" onclick={togglePlay} disabled={loading}>
-        {#if loading}…{:else if playing}⏸{:else}▶{/if}
-      </button>
-
-      <span class="time">{fmtTime(position)} / {fmtTime(durationSec)}</span>
-
-      <input
-        class="seek"
-        type="range"
-        min="0"
-        max={durationSec}
-        step="0.01"
-        value={position}
-        oninput={onSeekInput}
-        onchange={onSeekCommit}
-      />
-
-      <label class="control">
-        Tempo
-        <input type="range" min="25" max="200" step="5" value={tempoPercent} oninput={onTempoInput} />
-        <span class="value">{tempoPercent}%</span>
-      </label>
-
-      <label class="control">
-        Transpose
-        <button onclick={() => stepTranspose(-1)}>-</button>
-        <span class="value">{transposeSemitones > 0 ? '+' : ''}{transposeSemitones}</span>
-        <button onclick={() => stepTranspose(1)}>+</button>
-      </label>
-
-      <div class="control">
-        <span>Hands</span>
-        <button class:muted={mutes.L} onclick={() => toggleMute('L')}>L</button>
-        <button class:muted={mutes.R} onclick={() => toggleMute('R')}>R</button>
+    {#if !songName}
+      <div
+        class="dropzone-overlay"
+        role="region"
+        aria-label="Drop a MIDI file to import"
+        class:dragover={dragOver}
+        ondragover={(e) => {
+          e.preventDefault()
+          dragOver = true
+        }}
+        ondragleave={() => (dragOver = false)}
+        ondrop={onDrop}
+      >
+        <p>Drop a .mid file here</p>
+        <p class="or">or</p>
+        <label class="file-button">
+          Choose file
+          <input type="file" accept=".mid,.midi" onchange={onFileInput} hidden />
+        </label>
+        {#if loadError}<p class="error">{loadError}</p>{/if}
       </div>
+    {/if}
 
-      <div class="control">
-        <span>Loop</span>
-        <button onclick={setLoopA}>A{loopA != null ? ` ${fmtTime(loopA)}` : ''}</button>
-        <button onclick={setLoopB}>B{loopB != null ? ` ${fmtTime(loopB)}` : ''}</button>
-        {#if loopA != null || loopB != null}
-          <button onclick={clearLoop}>✕</button>
-        {/if}
-      </div>
+    {#if waitingPitches && waitingPitches.size > 0}
+      <div class="waiting-banner">Waiting for {[...waitingPitches].map(pitchName).join(', ')}</div>
+    {/if}
+  </div>
 
+  <div class="transport">
+    <button class="play-btn" onclick={togglePlay} disabled={loading || !songName}>
+      {#if loading}…{:else if playing}⏸{:else}▶{/if}
+    </button>
+
+    <span class="time">{fmtTime(position)} / {fmtTime(durationSec)}</span>
+
+    <input
+      class="seek"
+      type="range"
+      min="0"
+      max={durationSec}
+      step="0.01"
+      value={position}
+      disabled={!songName}
+      oninput={onSeekInput}
+      onchange={onSeekCommit}
+    />
+
+    <label class="control">
+      Tempo
+      <input type="range" min="25" max="200" step="5" value={tempoPercent} oninput={onTempoInput} />
+      <span class="value">{tempoPercent}%</span>
+    </label>
+
+    <label class="control">
+      Transpose
+      <button onclick={() => stepTranspose(-1)}>-</button>
+      <span class="value">{transposeSemitones > 0 ? '+' : ''}{transposeSemitones}</span>
+      <button onclick={() => stepTranspose(1)}>+</button>
+    </label>
+
+    <div class="control">
+      <span>Hands</span>
+      <button onclick={() => cycleHandMode('L')}>L: {HAND_MODE_LABEL[handModes.L]}</button>
+      <button onclick={() => cycleHandMode('R')}>R: {HAND_MODE_LABEL[handModes.R]}</button>
+    </div>
+
+    <label class="control">
+      <input type="checkbox" checked={waitModeOn} onchange={onWaitModeToggle} />
+      Wait mode
+    </label>
+
+    <label class="control">
+      Calibrate
+      <input type="range" min="-150" max="150" step="5" value={calibrationMs} oninput={onCalibrationInput} />
+      <span class="value">{calibrationMs}ms</span>
+    </label>
+
+    <div class="control">
+      <span>Loop</span>
+      <button onclick={setLoopA} disabled={!songName}>A{loopA != null ? ` ${fmtTime(loopA)}` : ''}</button>
+      <button onclick={setLoopB} disabled={!songName}>B{loopB != null ? ` ${fmtTime(loopB)}` : ''}</button>
+      {#if loopA != null || loopB != null}
+        <button onclick={clearLoop}>✕</button>
+      {/if}
+    </div>
+
+    {#if songName}
       <label class="file-button small">
         New file
         <input type="file" accept=".mid,.midi" onchange={onFileInput} hidden />
       </label>
-    </div>
-  {/if}
+    {/if}
+  </div>
 </main>
 
 <style>
@@ -297,25 +464,50 @@
     color: var(--ink-dim);
     font-size: 0.9rem;
   }
+  .midi-connect {
+    margin-left: auto;
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    font-size: 0.8rem;
+  }
+  .dim {
+    color: var(--ink-dim);
+  }
+  .latency {
+    font-variant-numeric: tabular-nums;
+  }
 
-  .dropzone {
+  .canvas-wrap {
     flex: 1;
-    margin: 1.5rem;
-    border: 1px dashed var(--border);
+    min-height: 0;
+    margin: 0 1.5rem;
     border-radius: 12px;
+    overflow: hidden;
+    border: 1px solid var(--border);
+    position: relative;
+  }
+  canvas {
+    display: block;
+  }
+
+  .dropzone-overlay {
+    position: absolute;
+    inset: 0;
     display: flex;
     flex-direction: column;
     align-items: center;
     justify-content: center;
     gap: 0.5rem;
     color: var(--ink-dim);
-    transition: border-color 0.15s, background 0.15s;
+    background: rgba(10, 9, 8, 0.82);
+    backdrop-filter: blur(2px);
+    transition: background 0.15s;
   }
-  .dropzone.dragover {
-    border-color: var(--gold);
-    background: rgba(212, 175, 55, 0.05);
+  .dropzone-overlay.dragover {
+    background: rgba(212, 175, 55, 0.08);
   }
-  .dropzone p {
+  .dropzone-overlay p {
     margin: 0;
   }
   .or {
@@ -324,6 +516,19 @@
   }
   .error {
     color: #e5484d;
+  }
+
+  .waiting-banner {
+    position: absolute;
+    top: 0.75rem;
+    left: 50%;
+    transform: translateX(-50%);
+    background: rgba(10, 9, 8, 0.85);
+    border: 1px solid var(--gold-dim);
+    color: var(--gold);
+    padding: 0.4rem 1rem;
+    border-radius: 999px;
+    font-size: 0.8rem;
   }
 
   .file-button {
@@ -345,18 +550,6 @@
     margin: 0;
     padding: 0.4rem 0.9rem;
     font-size: 0.78rem;
-  }
-
-  .canvas-wrap {
-    flex: 1;
-    min-height: 0;
-    margin: 0 1.5rem;
-    border-radius: 12px;
-    overflow: hidden;
-    border: 1px solid var(--border);
-  }
-  canvas {
-    display: block;
   }
 
   .transport {
@@ -386,7 +579,7 @@
   }
   .play-btn:disabled {
     opacity: 0.5;
-    cursor: wait;
+    cursor: not-allowed;
   }
 
   .time {
@@ -417,18 +610,25 @@
   .control button:hover {
     border-color: var(--gold);
   }
-  .control button.muted {
-    background: var(--gold-dim);
-    color: #0a0908;
-    border-color: var(--gold-dim);
-  }
   .control .value {
     min-width: 2.5rem;
     text-align: center;
     color: var(--ink);
   }
 
+  select {
+    background: var(--bg-raised);
+    border: 1px solid var(--border);
+    color: var(--ink);
+    border-radius: 6px;
+    padding: 0.3rem 0.5rem;
+    font-size: 0.8rem;
+  }
+
   input[type='range'] {
+    accent-color: var(--gold);
+  }
+  input[type='checkbox'] {
     accent-color: var(--gold);
   }
 </style>

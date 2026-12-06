@@ -1,15 +1,17 @@
 import { describe, expect, it } from 'vitest'
 import type { Note } from './types'
 import {
-  audibleNotes,
   clampTempoRate,
+  notesForComputer,
+  notesForPlayer,
   splitHands,
   transposeNotes,
   wrapLoopPosition,
 } from './transforms'
 
+let nextId = 0
 function note(partial: Partial<Note>): Note {
-  return { pitch: 60, start: 0, end: 1, velocity: 80, hand: 'R', ...partial }
+  return { id: nextId++, pitch: 60, start: 0, end: 1, velocity: 80, hand: 'R', ...partial }
 }
 
 describe('transposeNotes', () => {
@@ -30,20 +32,33 @@ describe('transposeNotes', () => {
   })
 })
 
-describe('audibleNotes', () => {
+describe('notesForComputer', () => {
   const notes = [note({ hand: 'L', pitch: 40 }), note({ hand: 'R', pitch: 70 })]
 
-  it('returns everything when nothing is muted', () => {
-    expect(audibleNotes(notes, { L: false, R: false })).toEqual(notes)
+  it('plays both hands when both are in play mode', () => {
+    expect(notesForComputer(notes, { L: 'play', R: 'play' })).toEqual(notes)
   })
 
-  it('filters out the muted hand', () => {
-    expect(audibleNotes(notes, { L: true, R: false })).toEqual([notes[1]])
-    expect(audibleNotes(notes, { L: false, R: true })).toEqual([notes[0]])
+  it('excludes a muted or player-assigned hand', () => {
+    expect(notesForComputer(notes, { L: 'mute', R: 'play' })).toEqual([notes[1]])
+    expect(notesForComputer(notes, { L: 'play', R: 'you' })).toEqual([notes[0]])
   })
 
-  it('returns nothing when both hands are muted', () => {
-    expect(audibleNotes(notes, { L: true, R: true })).toEqual([])
+  it('plays nothing when both hands are off', () => {
+    expect(notesForComputer(notes, { L: 'mute', R: 'you' })).toEqual([])
+  })
+})
+
+describe('notesForPlayer', () => {
+  const notes = [note({ hand: 'L', pitch: 40 }), note({ hand: 'R', pitch: 70 })]
+
+  it('returns only hands set to "you"', () => {
+    expect(notesForPlayer(notes, { L: 'you', R: 'play' })).toEqual([notes[0]])
+    expect(notesForPlayer(notes, { L: 'mute', R: 'you' })).toEqual([notes[1]])
+  })
+
+  it('returns nothing when no hand is assigned to the player', () => {
+    expect(notesForPlayer(notes, { L: 'play', R: 'mute' })).toEqual([])
   })
 })
 

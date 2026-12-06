@@ -8,9 +8,11 @@ export async function parseMidiFile(file: File): Promise<NoteDoc> {
   const midi = new Midi(buffer)
 
   const notes: Note[] = []
+  let id = 0
   for (const track of midi.tracks) {
     for (const n of track.notes) {
       notes.push({
+        id: id++,
         pitch: n.midi,
         start: n.time,
         end: n.time + n.duration,

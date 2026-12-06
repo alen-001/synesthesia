@@ -1,6 +1,7 @@
 import { buildKeyboardGeometry, isWhiteKey, KEYBOARD_RANGE, type KeyboardGeometry } from './keyboard'
 import { pitchName } from './noteNames'
 import type { Note } from '../player/types'
+import type { ScoreResult } from '../player/scoring'
 
 const KEYBOARD_HEIGHT_RATIO = 0.16
 const SECONDS_VISIBLE = 3.0
@@ -21,6 +22,19 @@ const COLORS = {
   noteR: '#d4af37',
   noteActiveGlow: 'rgba(212, 175, 55, 0.85)',
   noteLabel: 'rgba(10, 9, 8, 0.8)',
+  noteHit: '#4f9d6e',
+  noteEarly: '#4f8fd6',
+  noteLate: '#c97a3b',
+  noteMissed: 'rgba(243, 239, 230, 0.18)',
+  playedRing: '#4fb8e0',
+  waitingRing: '#d4af37',
+}
+
+const SCORE_COLORS: Record<ScoreResult, string> = {
+  hit: COLORS.noteHit,
+  early: COLORS.noteEarly,
+  late: COLORS.noteLate,
+  missed: COLORS.noteMissed,
 }
 
 const MIN_HEIGHT_FOR_LABEL = 13
@@ -29,6 +43,12 @@ const MIN_WIDTH_FOR_LABEL = 9
 export interface RenderOptions {
   playingHead: number // current song position, seconds
   secondsVisible?: number
+  /** Pitches currently held on the physical MIDI keyboard. */
+  playedPitches?: ReadonlySet<number>
+  /** Resolved play-along results for "you play" notes, keyed by Note.id. */
+  scoreByNoteId?: ReadonlyMap<number, ScoreResult>
+  /** Pitches still needed to clear the current wait-mode checkpoint, if any. */
+  waitingPitches?: ReadonlySet<number> | null
 }
 
 export class FallingNotesRenderer {
@@ -63,7 +83,18 @@ export class FallingNotesRenderer {
     return this.canvas.height / this.dpr
   }
 
-  draw(notes: Note[], beats: number[], downbeats: number[], { playingHead, secondsVisible = SECONDS_VISIBLE }: RenderOptions) {
+  draw(
+    notes: Note[],
+    beats: number[],
+    downbeats: number[],
+    {
+      playingHead,
+      secondsVisible = SECONDS_VISIBLE,
+      playedPitches,
+      scoreByNoteId,
+      waitingPitches,
+    }: RenderOptions,
+  ) {
     const { ctx } = this
     const w = this.cssWidth
     const h = this.cssHeight
@@ -114,7 +145,8 @@ export class FallingNotesRenderer {
       const active = note.start <= playingHead && playingHead < note.end
       if (active) activePitches.add(note.pitch)
 
-      ctx.fillStyle = note.hand === 'R' ? COLORS.noteR : COLORS.noteL
+      const score = scoreByNoteId?.get(note.id)
+      ctx.fillStyle = score ? SCORE_COLORS[score] : note.hand === 'R' ? COLORS.noteR : COLORS.noteL
       const pad = width * 0.08
       const rectX = x + pad
       const rectW = width - pad * 2
@@ -139,15 +171,40 @@ export class FallingNotesRenderer {
       }
     }
 
-    this.drawKeyboard(keyboardHeight, fallHeight, activePitches)
+    this.drawKeyboard(keyboardHeight, fallHeight, activePitches, playedPitches, waitingPitches)
   }
 
-  private drawKeyboard(keyboardHeight: number, top: number, activePitches: Set<number>) {
+  private drawKeyboard(
+    keyboardHeight: number,
+    top: number,
+    activePitches: Set<number>,
+    playedPitches: ReadonlySet<number> | undefined,
+    waitingPitches: ReadonlySet<number> | null | undefined,
+  ) {
     const { ctx, geometry } = this
     const w = this.cssWidth
 
     ctx.fillStyle = '#000'
     ctx.fillRect(0, top, w, keyboardHeight)
+
+    const ringWidth = Math.max(2, geometry.whiteKeyWidth * 0.1)
+    const pulse = 0.6 + 0.4 * Math.sin(performance.now() / 220)
+
+    const drawRings = (p: number, x: number, width: number, height: number) => {
+      if (playedPitches?.has(p)) {
+        ctx.strokeStyle = COLORS.playedRing
+        ctx.lineWidth = ringWidth
+        ctx.strokeRect(x + ringWidth / 2, top + ringWidth / 2, width - ringWidth, height - ringWidth)
+      }
+      if (waitingPitches?.has(p)) {
+        ctx.save()
+        ctx.globalAlpha = pulse
+        ctx.strokeStyle = COLORS.waitingRing
+        ctx.lineWidth = ringWidth * 1.4
+        ctx.strokeRect(x + ringWidth, top + ringWidth, width - ringWidth * 2, height - ringWidth * 2)
+        ctx.restore()
+      }
+    }
 
     // White keys first (full height), then black keys on top (shorter).
     for (let p = KEYBOARD_RANGE.lowest; p <= KEYBOARD_RANGE.highest; p++) {
@@ -156,7 +213,9 @@ export class FallingNotesRenderer {
       ctx.fillStyle = activePitches.has(p) ? COLORS.whiteKeyActive : COLORS.whiteKey
       ctx.fillRect(x, top, geometry.whiteKeyWidth, keyboardHeight)
       ctx.strokeStyle = COLORS.keyBorder
+      ctx.lineWidth = 1
       ctx.strokeRect(x, top, geometry.whiteKeyWidth, keyboardHeight)
+      drawRings(p, x, geometry.whiteKeyWidth, keyboardHeight)
     }
     const blackHeight = keyboardHeight * 0.62
     for (let p = KEYBOARD_RANGE.lowest; p <= KEYBOARD_RANGE.highest; p++) {
@@ -164,6 +223,7 @@ export class FallingNotesRenderer {
       const x = geometry.x.get(p)!
       ctx.fillStyle = activePitches.has(p) ? COLORS.blackKeyActive : COLORS.blackKey
       ctx.fillRect(x, top, geometry.blackKeyWidth, blackHeight)
+      drawRings(p, x, geometry.blackKeyWidth, blackHeight)
     }
   }
 }

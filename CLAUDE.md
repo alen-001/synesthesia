@@ -6,7 +6,7 @@ Full spec, architecture, data model, API, and milestone checklist: [docs/PRD.md]
 
 Working through milestones in order (M0 → M5). Check the PRD's milestone checkboxes for what's done.
 
-M0 and M1 are done: backend health/MPS check, and a frontend-only MIDI player (drop a `.mid`, falling notes on an 88-key canvas keyboard, transport with tempo/transpose/seek/A-B loop/per-hand mute, playback through a sampled piano via `smplr`). Hand split and MIDI parsing currently live in the frontend (`frontend/src/player/transforms.ts`, `frontend/src/library/midiFile.ts`) since there's no backend pipeline yet — M3 will add the Python equivalent and the two should converge on the same `notes.json` shape.
+M0-M2 are done: backend health/MPS check; a frontend-only MIDI player (drop a `.mid`, falling notes on an 88-key canvas keyboard, transport with tempo/transpose/seek/A-B loop, playback through a sampled piano via `smplr`); and live MIDI keyboard input (`frontend/src/input/`) with device hot-plug, sustain pedal, a per-hand Play/Mute/You-play mode, wait mode (pauses at each chord until it's held down, any order), and play-along scoring (hit/early/late/missed, ±100ms tolerance) with a user-adjustable calibration offset. Hand split, MIDI parsing, scoring, and wait-gate logic currently live in the frontend (`frontend/src/player/`, `frontend/src/library/midiFile.ts`) since there's no backend pipeline yet — M3 will add the Python equivalent and the two should converge on the same `notes.json` shape.
 
 ## Conventions
 

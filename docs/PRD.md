@@ -201,9 +201,9 @@ Build in this order; each milestone ends with something usable and is done only 
 
 ### M2. MIDI keyboard
 
-- [ ] Keyboard is detected and hot-plug works; played keys light up and sound, with sustain pedal.
-- [ ] Wait mode stops at each chord until it is played.
-- [ ] Play-along scoring shows hit, early, late and missed notes.
+- [x] Keyboard is detected and hot-plug works; played keys light up and sound, with sustain pedal.
+- [x] Wait mode stops at each chord until it is played.
+- [x] Play-along scoring shows hit, early, late and missed notes.
 
 ### M3. Import and piano transcription
 

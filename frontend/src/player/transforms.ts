@@ -9,15 +9,26 @@ export function transposeNotes(notes: Note[], semitones: number): Note[] {
   }))
 }
 
-export interface HandMutes {
-  L: boolean
-  R: boolean
+/**
+ * Per-hand practice mode: `play` = computer sounds it, `mute` = neither
+ * sounded nor required from the player, `you` = shown but not sounded by
+ * the computer, and expected from the player (wait mode / scoring).
+ */
+export type HandMode = 'play' | 'mute' | 'you'
+
+export interface HandModes {
+  L: HandMode
+  R: HandMode
 }
 
-/** Keeps only notes for hands that are not muted. */
-export function audibleNotes(notes: Note[], mutes: HandMutes): Note[] {
-  if (!mutes.L && !mutes.R) return notes
-  return notes.filter((n) => !mutes[n.hand])
+/** Notes the computer should sound during normal playback. */
+export function notesForComputer(notes: Note[], modes: HandModes): Note[] {
+  return notes.filter((n) => modes[n.hand] === 'play')
+}
+
+/** Notes expected from the player (wait-mode checkpoints and scoring). */
+export function notesForPlayer(notes: Note[], modes: HandModes): Note[] {
+  return notes.filter((n) => modes[n.hand] === 'you')
 }
 
 /**
