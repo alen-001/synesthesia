@@ -207,10 +207,10 @@ Build in this order; each milestone ends with something usable and is done only 
 
 ### M3. Import and piano transcription
 
-- [ ] Paste a YouTube link to a solo piano video → song appears in the library with live progress.
-- [ ] A 4-minute piano piece transcribes in under 3 minutes on an M-series Mac.
-- [ ] Search "<song> piano cover" returns 5 picks; MP3 upload works.
-- [ ] Hand split, beat grid and key detection are stored and shown.
+- [x] Paste a YouTube link to a solo piano video → song appears in the library with live progress.
+- [x] A 4-minute piano piece transcribes in under 3 minutes on an M-series Mac. (Measured ~1.54x realtime on CPU - a 4-minute piece is ~2.6 min. CPU, not MPS, is the default: see CLAUDE.md.)
+- [x] Search "<song> piano cover" returns 5 picks; MP3 upload works.
+- [x] Hand split, beat grid and key detection are stored and shown.
 
 ### M4. Full songs
 

@@ -3,6 +3,8 @@
   import { PianoSampler } from './audio/piano'
   import { LiveInputPlayer } from './input/liveInputPlayer'
   import { MidiInput, type MidiDeviceInfo, type MidiNoteEvent } from './input/midi'
+  import Library from './library/Library.svelte'
+  import type { LoadedSong } from './library/loadedSong'
   import { parseMidiFile } from './library/midiFile'
   import { Scheduler } from './player/scheduler'
   import { resolvableNotes, scoreNotes, type ScoreResult } from './player/scoring'
@@ -24,8 +26,13 @@
   let renderer: FallingNotesRenderer | null = null
 
   let songName = $state<string | null>(null)
+  let songId: string | null = null
   let sourceNotes: Note[] = []
   let durationSec = $state(0)
+  let beats = $state<number[]>([])
+  let downbeats = $state<number[]>([])
+  let songKey = $state<string | null>(null)
+  let tempoBpm = $state<number | null>(null)
 
   let ctx: AudioContext | null = null
   let piano: PianoSampler | null = null
@@ -92,20 +99,29 @@
     pushNotesToScheduler()
   }
 
+  function loadSong(song: LoadedSong) {
+    sourceNotes = song.notes
+    durationSec = song.durationSec
+    songName = song.title
+    songId = song.songId ?? null
+    beats = song.beats ?? []
+    downbeats = song.downbeats ?? []
+    songKey = song.key ?? null
+    tempoBpm = song.tempoBpm ?? null
+    position = 0
+    loopA = null
+    loopB = null
+    transport?.setDuration(durationSec)
+    transport?.seek(0)
+    if (scheduler) pushNotesToScheduler()
+    resetPracticeState()
+  }
+
   async function loadFile(file: File) {
     loadError = null
     try {
       const doc: NoteDoc = await parseMidiFile(file)
-      sourceNotes = doc.notes
-      durationSec = doc.durationSec
-      songName = file.name
-      position = 0
-      loopA = null
-      loopB = null
-      transport?.setDuration(durationSec)
-      transport?.seek(0)
-      if (scheduler) pushNotesToScheduler()
-      resetPracticeState()
+      loadSong({ notes: doc.notes, durationSec: doc.durationSec, title: file.name })
     } catch (e) {
       loadError = e instanceof Error ? e.message : String(e)
     }
@@ -297,7 +313,7 @@
 
       if (liveInput) latencyMs = liveInput.latencyMs
 
-      renderer?.draw(displayNotes(), [], [], {
+      renderer?.draw(displayNotes(), beats, downbeats, {
         playingHead: position,
         playedPitches: liveInput?.heldPitches,
         scoreByNoteId,
@@ -319,7 +335,14 @@
 <main>
   <header>
     <h1>Piano</h1>
-    {#if songName}<span class="song-name">{songName}</span>{/if}
+    {#if songName}
+      <span class="song-name">{songName}</span>
+      {#if songKey || tempoBpm}
+        <span class="dim song-meta">
+          {#if songKey}{songKey}{/if}{#if songKey && tempoBpm} · {/if}{#if tempoBpm}{Math.round(tempoBpm)} BPM{/if}
+        </span>
+      {/if}
+    {/if}
 
     <div class="midi-connect">
       {#if midiStatus === 'idle'}
@@ -376,8 +399,13 @@
     {/if}
   </div>
 
+  {#if !songName}
+    <Library onSongLoaded={loadSong} />
+  {/if}
+
+  {#if songName}
   <div class="transport">
-    <button class="play-btn" onclick={togglePlay} disabled={loading || !songName}>
+    <button class="play-btn" onclick={togglePlay} disabled={loading}>
       {#if loading}…{:else if playing}⏸{:else}▶{/if}
     </button>
 
@@ -432,20 +460,19 @@
 
     <div class="control">
       <span>Loop</span>
-      <button onclick={setLoopA} disabled={!songName}>A{loopA != null ? ` ${fmtTime(loopA)}` : ''}</button>
-      <button onclick={setLoopB} disabled={!songName}>B{loopB != null ? ` ${fmtTime(loopB)}` : ''}</button>
+      <button onclick={setLoopA}>A{loopA != null ? ` ${fmtTime(loopA)}` : ''}</button>
+      <button onclick={setLoopB}>B{loopB != null ? ` ${fmtTime(loopB)}` : ''}</button>
       {#if loopA != null || loopB != null}
         <button onclick={clearLoop}>✕</button>
       {/if}
     </div>
 
-    {#if songName}
-      <label class="file-button small">
-        New file
-        <input type="file" accept=".mid,.midi" onchange={onFileInput} hidden />
-      </label>
-    {/if}
+    <label class="file-button small">
+      New file
+      <input type="file" accept=".mid,.midi" onchange={onFileInput} hidden />
+    </label>
   </div>
+  {/if}
 </main>
 
 <style>
@@ -472,6 +499,9 @@
   .song-name {
     color: var(--ink-dim);
     font-size: 0.9rem;
+  }
+  .song-meta {
+    font-size: 0.8rem;
   }
   .midi-connect {
     margin-left: auto;
