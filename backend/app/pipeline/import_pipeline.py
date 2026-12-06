@@ -83,7 +83,8 @@ def run_import(
         job.update("transcribing", 1.0)
 
         job.update("cleaning_up", 0.0)
-        notes = cleanup.filter_notes(raw_notes, min_duration_sec=0.03)
+        notes = cleanup.remove_octave_ghosts(raw_notes)
+        notes = cleanup.filter_notes(notes, min_duration_sec=0.03)
         notes = cleanup.split_hands(notes)
         key = cleanup.detect_key(notes)
         tempo_bpm, beats, downbeats = cleanup.track_beats(audio, transcriber.sample_rate)

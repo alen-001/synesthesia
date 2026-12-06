@@ -1,4 +1,4 @@
-from app.pipeline.cleanup import detect_key, filter_notes, split_hands
+from app.pipeline.cleanup import detect_key, filter_notes, remove_octave_ghosts, split_hands
 from app.pipeline.notes import Note
 
 
@@ -24,6 +24,43 @@ class TestFilterNotes:
     def test_keeps_everything_with_default_thresholds(self):
         notes = [note(start=0, end=0.05, velocity=1)]
         assert filter_notes(notes) == notes
+
+
+class TestRemoveOctaveGhosts:
+    def test_drops_a_drastically_quieter_octave_mate(self):
+        # Ratios like this (0.24-0.51) were measured from a real phantom
+        # note produced by a non-acoustic-piano timbre in a controlled test.
+        notes = [note(pitch=60, start=1.0, velocity=80), note(pitch=72, start=1.0, velocity=25)]
+        result = remove_octave_ghosts(notes)
+        assert [n.pitch for n in result] == [60]
+
+    def test_ghost_can_be_the_lower_note_too(self):
+        notes = [note(pitch=53, start=1.0, velocity=78), note(pitch=41, start=1.0, velocity=26)]
+        result = remove_octave_ghosts(notes)
+        assert [n.pitch for n in result] == [53]
+
+    def test_keeps_both_notes_at_natural_dynamic_variation(self):
+        # Ratios like this (0.84-1.0) were measured across 159 same-onset
+        # octave pairs in a real transcription, almost certainly genuine
+        # arranged octave-doubling rather than model confusion.
+        notes = [note(pitch=60, start=1.0, velocity=90), note(pitch=72, start=1.0, velocity=86)]
+        result = remove_octave_ghosts(notes)
+        assert {n.pitch for n in result} == {60, 72}
+
+    def test_ignores_a_non_octave_interval_regardless_of_velocity(self):
+        notes = [note(pitch=60, start=1.0, velocity=90), note(pitch=65, start=1.0, velocity=20)]
+        result = remove_octave_ghosts(notes)
+        assert {n.pitch for n in result} == {60, 65}
+
+    def test_ignores_notes_outside_the_onset_tolerance(self):
+        notes = [note(pitch=60, start=1.0, velocity=90), note(pitch=72, start=1.5, velocity=20)]
+        result = remove_octave_ghosts(notes)
+        assert {n.pitch for n in result} == {60, 72}
+
+    def test_handles_a_two_octave_interval(self):
+        notes = [note(pitch=48, start=1.0, velocity=85), note(pitch=72, start=1.0, velocity=22)]
+        result = remove_octave_ghosts(notes)
+        assert [n.pitch for n in result] == [48]
 
 
 class TestSplitHands:

@@ -22,6 +22,53 @@ _MAJOR_PROFILE = np.array([6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39,
 _MINOR_PROFILE = np.array([6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17])
 
 
+def remove_octave_ghosts(notes: list[Note], onset_tolerance_sec: float = 0.03, max_velocity_ratio: float = 0.6) -> list[Note]:
+    """Drops a note that is almost certainly a phantom harmonic/sub-harmonic
+    rather than something actually played: one sharing an onset with
+    another note exactly one or two octaves away, at under
+    `max_velocity_ratio` of that other note's velocity.
+
+    This is deliberately conservative, calibrated against two measurements
+    rather than guessed:
+
+    - A real transcription with 159 same-onset octave pairs (almost
+      certainly genuine arranged octave-doubling - common in "easy piano"
+      arrangements - not model confusion) had a velocity ratio of 0.84 or
+      higher on every single pair: ordinary musical dynamics.
+    - A controlled test - the same clean monophonic melody, re-rendered
+      with a non-acoustic-piano timbre (electric piano) that *did* produce
+      genuine phantom notes (confirmed against ground truth) - had ratios
+      of 0.24-0.51: severely quieter, not just softer, and not always in
+      the same direction (the phantom can appear below the real note, not
+      only above it, hence checking both directions here).
+
+    0.6 sits in the gap between those two distributions. Don't lower it
+    without re-measuring both cases; a value too close to 0.84 would start
+    deleting real arranged octaves.
+    """
+    sorted_notes = sorted(notes, key=lambda n: n.start)
+    total = len(sorted_notes)
+    dropped: set[int] = set()
+    for i in range(total):
+        if i in dropped:
+            continue
+        a = sorted_notes[i]
+        for j in range(i + 1, total):
+            b = sorted_notes[j]
+            if b.start - a.start > onset_tolerance_sec:
+                break
+            if j in dropped or a.velocity == 0 or b.velocity == 0:
+                continue
+            interval = abs(a.pitch - b.pitch)
+            if abs(interval - 12) > 0.5 and abs(interval - 24) > 0.5:
+                continue
+            quiet_idx, loud_idx = (i, j) if a.velocity < b.velocity else (j, i)
+            quiet, loud = sorted_notes[quiet_idx], sorted_notes[loud_idx]
+            if quiet.velocity / loud.velocity < max_velocity_ratio:
+                dropped.add(quiet_idx)
+    return [note for idx, note in enumerate(sorted_notes) if idx not in dropped]
+
+
 def filter_notes(notes: list[Note], min_duration_sec: float = 0.03, min_velocity: int | None = None) -> list[Note]:
     """Drops notes shorter than `min_duration_sec` or quieter than `min_velocity`."""
     return [
