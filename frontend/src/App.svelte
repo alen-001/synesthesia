@@ -334,7 +334,7 @@
 
 <main>
   <header>
-    <h1>Piano</h1>
+    <h1>Synesthesia</h1>
     {#if songName}
       <span class="song-name">{songName}</span>
       {#if songKey || tempoBpm}

@@ -1,6 +1,6 @@
-# Piano Learning App
+# Synesthesia
 
-Full spec, architecture, data model, API, and milestone checklist: [docs/PRD.md](docs/PRD.md). Read it before making changes.
+A personal, local-only piano learning app. See [README.md](README.md) for a project overview. Full spec, architecture, data model, API, and milestone checklist: [docs/PRD.md](docs/PRD.md). Read it before making changes.
 
 ## Current state
 
@@ -13,6 +13,7 @@ Notes for future milestones:
 - That package also has two upstream bugs worth remembering if touching this code: it shells out to `wget` (not installed by default on macOS) for its checkpoint, and passing `device="mps"` to its constructor is silently ignored (only `"cuda"` actually moves the model) — both are worked around in `transcribe_piano.py`, not fixed upstream.
 - Hand split, MIDI parsing, scoring, and wait-gate logic still live client-side too (`frontend/src/player/`, `frontend/src/library/midiFile.ts`) for locally-dropped `.mid` files that skip the backend entirely — both implementations should stay behaviorally identical since they converge on the same `notes.json` shape.
 - M4 (full-band arrangement) isn't built — `route.guess_mode` picks `"full"` for non-piano-sounding titles and the pipeline currently raises `NotImplementedError` for that mode. The frontend's "Solo piano" checkbox forces `mode=piano` to work around a routing miss.
+- `backend/tests/fixtures/ground_truth.{mid,wav,json}` is a known-content regression fixture (a monophonic melody across registers + deliberate equal-velocity octaves, rendered with real piano samples) built while investigating a "doubled notes" report. `backend/tests/test_transcription_quality.py` runs real inference against it — it's slow and not part of the fast suite; run it explicitly. `cleanup.remove_octave_ghosts` (added from that investigation) is calibrated against measurements in its docstring — don't change its threshold without re-measuring both distributions it cites.
 
 ## Conventions
 

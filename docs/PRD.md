@@ -1,4 +1,4 @@
-# Piano Learning App PRD
+# Synesthesia PRD
 
 6 Dec 2026 · @Alen
 
