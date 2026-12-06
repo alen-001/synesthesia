@@ -1,0 +1,31 @@
+:root {
+  --bg: #0a0908;
+  --bg-raised: #141210;
+  --bg-inset: #000000;
+  --ink: #f3efe6;
+  --ink-dim: #a39e92;
+  --gold: #d4af37;
+  --gold-dim: #8a6f2a;
+  --border: rgba(212, 175, 55, 0.18);
+  --font-display: 'Fraunces', Georgia, serif;
+  --font-body: 'Inter', system-ui, sans-serif;
+
+  color-scheme: dark;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--font-body);
+}
+
+#app {
+  min-height: 100vh;
+}
