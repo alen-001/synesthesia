@@ -166,9 +166,13 @@
 
   const HAND_MODE_ORDER: HandMode[] = ['play', 'mute', 'you']
   const HAND_MODE_LABEL: Record<HandMode, string> = { play: 'Play', mute: 'Mute', you: 'You play' }
+  function anyHandIsYou(modes: HandModes): boolean {
+    return modes.L === 'you' || modes.R === 'you'
+  }
   function cycleHandMode(hand: 'L' | 'R') {
     const next = HAND_MODE_ORDER[(HAND_MODE_ORDER.indexOf(handModes[hand]) + 1) % HAND_MODE_ORDER.length]
     handModes = { ...handModes, [hand]: next }
+    if (waitModeOn && !anyHandIsYou(handModes)) waitModeOn = false
     pushNotesToScheduler()
     resetPracticeState()
   }
@@ -410,8 +414,13 @@
       <button onclick={() => cycleHandMode('R')}>R: {HAND_MODE_LABEL[handModes.R]}</button>
     </div>
 
-    <label class="control">
-      <input type="checkbox" checked={waitModeOn} onchange={onWaitModeToggle} />
+    <label class="control" title={anyHandIsYou(handModes) ? '' : 'Set a hand to "You play" first - wait mode has nothing to wait for otherwise'}>
+      <input
+        type="checkbox"
+        checked={waitModeOn}
+        disabled={!anyHandIsYou(handModes)}
+        onchange={onWaitModeToggle}
+      />
       Wait mode
     </label>
 
@@ -597,6 +606,10 @@
     display: flex;
     align-items: center;
     gap: 0.4rem;
+  }
+  .control:has(input:disabled) {
+    opacity: 0.45;
+    cursor: not-allowed;
   }
   .control button {
     background: var(--bg-raised);
